@@ -231,7 +231,7 @@ func _act_label(a: String) -> String:
 
 func _keys_menu() -> void:
 	UIK.title(menu_box, "Controls", 28)
-	UIK.ctext(menu_box, "Click a key to change it, then press the new key (Escape cancels). Taking a key another action uses swaps the two. Escape (menus) and ` (developer console) are fixed.", UIK.DIM, 13, 520)
+	UIK.ctext(menu_box, "Click a key to change it, then press the new key (Escape cancels). Taking a key another action uses swaps the two. Escape (menus), Ctrl+F (Find) and ` (developer console) are fixed.", UIK.DIM, 13, 520)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(560, 460)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -351,6 +351,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 		_camc().pan_screen(-(ev as InputEventPanGesture).delta * 20)
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		var k: int = (ev as InputEventKey).keycode
+		if k == KEY_F and (ev.ctrl_pressed or ev.meta_pressed):
+			open_find()
+			return
 		if k == KEY_KP_ENTER: k = KEY_ENTER
 		var act := Game.action_of(k)
 		if JUMP.has(act): _jump_key(act)
@@ -494,6 +497,7 @@ func _make_v25_controls() -> void:
 	add.call("−", func(): _zoom_btn(1 / 1.3), "Zoom out")
 	add.call("Whole map", func(): _fit_btn(), "Show the whole map")
 	add.call("My ships", func(): _me_btn(), "Go to the selected ship, or your first ship in space")
+	add.call("Find", func(): open_find(), "Find a world, base, world card or ship (Ctrl+F)")
 	_btn3d = add.call("2.5D", func(): toggle_3d(), "Switch between the flat map and the 2.5D space view (V)")
 	var c := HBoxContainer.new()
 	c.add_theme_constant_override("separation", 6)
@@ -726,6 +730,150 @@ func _tap(h) -> void:
 			if not D.W.has(h.k) or Game.G.w.get(h.k) == null: return
 			Game.select({"t": "world", "k": h.k})
 			tabs.current_tab = 1
+
+# ---------------- Find (Ctrl+F): worlds, bases, world cards and ships ----------------
+var _find_panel: PanelContainer
+var _find_edit: LineEdit
+var _find_list: VBoxContainer
+var _find_hits: Array = []
+var _find_i := 0
+const FIND_COL := {"World": Color("#9fc6ff"), "Base": Color("#e8702a"), "Card": Color("#4fd27c"), "Ship": Color("#f2f3f7")}
+
+func open_find() -> void:
+	if Game.G == null or menu.visible: return
+	if _find_panel == null:
+		_find_panel = PanelContainer.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.067, 0.071, 0.086, 0.96)
+		sb.border_color = Color("#e8702a")
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(8)
+		sb.set_content_margin_all(10)
+		_find_panel.add_theme_stylebox_override("panel", sb)
+		_find_panel.anchor_left = .5
+		_find_panel.anchor_right = .5
+		_find_panel.offset_left = -260
+		_find_panel.offset_right = 260
+		_find_panel.offset_top = 64
+		root.add_child(_find_panel)
+		var v := UIK.vbox(_find_panel, 6)
+		var top := UIK.hbox(v, 8)
+		_find_edit = LineEdit.new()
+		_find_edit.placeholder_text = "Find a world, base, world card or ship…"
+		_find_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_find_edit.clear_button_enabled = true
+		top.add_child(_find_edit)
+		UIK.button(top, "✕", func(): close_find(), false, "Close (Escape)")
+		_find_list = UIK.vbox(v, 2)
+		_find_edit.text_changed.connect(func(_t):
+			_find_i = 0
+			_find_refresh())
+		_find_edit.text_submitted.connect(func(_t): _find_pick(_find_i))
+		_find_edit.gui_input.connect(func(ev):
+			if not (ev is InputEventKey and ev.pressed): return
+			if ev.keycode == KEY_ESCAPE:
+				close_find()
+				_find_edit.accept_event()
+			elif ev.keycode == KEY_DOWN or ev.keycode == KEY_UP:
+				if _find_hits.size():
+					_find_i = posmod(_find_i + (1 if ev.keycode == KEY_DOWN else -1), mini(_find_hits.size(), 12))
+					_find_refresh(false)
+				_find_edit.accept_event())
+	_find_panel.visible = true
+	_find_edit.grab_focus()
+	_find_edit.select_all()
+	_find_refresh()
+
+func close_find() -> void:
+	if _find_panel == null: return
+	_find_panel.visible = false
+	_find_edit.release_focus()
+
+## everything that matches the search text, best matches first
+func find_hits(q: String) -> Array:
+	var G = Game.G
+	q = q.strip_edges().to_lower()
+	if q == "" or G == null: return []
+	var out := []
+	var add := func(kind: String, name: String, extra: String, act: Callable, also := ""):
+		var hay := (name + " " + also).to_lower()
+		var i := hay.find(q)
+		if i < 0: return
+		out.append({"kind": kind, "name": name, "extra": extra, "act": act, "rank": (0 if i == 0 else (1 if hay.find(" " + q) >= 0 else 2)) * 10 + ["World", "Base", "Card", "Ship"].find(kind)})
+	for k in D.W:
+		if not G.w.has(k): continue
+		var wk: String = k
+		add.call("World", D.W[k].n, "", func():
+			fly(board.world_center(wk), .9)
+			Game.select({"t": "world", "k": wk})
+			tabs.current_tab = 1)
+		var card = G.w[k].get("card")
+		if SHRules.t(card):
+			add.call("Card", String(card), "on " + D.W[k].n, func():
+				fly(board.world_center(wk), .9)
+				Game.select({"t": "world", "k": wk})
+				tabs.current_tab = 1)
+		if SHRules.t(G.w[k].get("npf")):
+			add.call("Base", String(E.npfName(G, k)), D.W[k].n + " · non-player", func():
+				fly(board.world_center(wk), .9)
+				Game.select({"t": "npf", "k": wk})
+				tabs.current_tab = 1)
+	var facs: Dictionary = G.world.facs if G.world != null else {G.f: G}
+	for f in facs:
+		var g = facs[f]
+		var mine: bool = f == G.f
+		var who: String = "" if mine else " · " + String(D.FAC[f].n)
+		for b in g.bases:
+			var bb = b
+			var ff: String = f
+			add.call("Base", String(b.name), D.W[b.w].n + who, func():
+				fly(board.pos_of(E.baseLoc(bb)), .9)
+				if mine: Game.select({"t": "base", "id": bb.id})
+				else: Game.select({"t": "obase", "f": ff, "id": bb.id})
+				tabs.current_tab = 1)
+		for s in g.ships:
+			var ss = s
+			var ff2: String = f
+			var kind: String = ("CV-%d" % s.sz) if s.cls == "CV" else String(s.kind)
+			add.call("Ship", String(s.name), kind + " · " + E.locName(s.loc) + who, func():
+				if mine:
+					Game.select({"t": "ship", "id": ss.id})
+					go_to_ship(ss)
+				else:
+					fly(board.world_center("ear") if ss.loc == "earth" else board.pos_of(ss.loc), .9)
+					Game.select({"t": "oship", "f": ff2, "id": ss.id})
+				tabs.current_tab = 1, kind)
+	out.sort_custom(func(a, b): return a.rank < b.rank if a.rank != b.rank else a.name < b.name)
+	return out
+
+func _find_refresh(rebuild := true) -> void:
+	if rebuild: _find_hits = find_hits(_find_edit.text)
+	for c in _find_list.get_children(): c.queue_free()
+	if _find_edit.text.strip_edges() == "":
+		UIK.ctext(_find_list, "Type part of a name: Mars, Spirit, Maria, Orion, Rover…  (↑ ↓ to choose, Enter to go, Escape to close)", UIK.DIM, 12, 480)
+		return
+	if _find_hits.is_empty():
+		UIK.ctext(_find_list, "Nothing matches.", UIK.DIM, 13, 480)
+		return
+	for i in mini(_find_hits.size(), 12):
+		var h: Dictionary = _find_hits[i]
+		var ii := i
+		var b := Button.new()
+		b.text = "%s   %s%s" % [h.kind.to_upper(), h.name, ("  ·  " + h.extra) if h.extra != "" else ""]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.flat = i != _find_i
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_color_override("font_color", FIND_COL[h.kind])
+		b.add_theme_font_size_override("font_size", 13)
+		b.pressed.connect(func(): _find_pick(ii))
+		_find_list.add_child(b)
+	if _find_hits.size() > 12: UIK.ctext(_find_list, "…and %d more: type more of the name." % (_find_hits.size() - 12), UIK.DIM, 12, 480)
+
+func _find_pick(i: int) -> void:
+	if i < 0 or i >= _find_hits.size(): return
+	var h: Dictionary = _find_hits[i]
+	close_find()
+	h.act.call()
 
 func _sel_ship():
 	var s = Game.sel

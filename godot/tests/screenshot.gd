@@ -163,6 +163,24 @@ func _plan(plan: String, f: String, bots: bool) -> Array:
 		a.append(["wait", 20])
 		a.append(["call", func(): for s in Game.G.ships: print(s.name, " ", s.loc, " lv ", Game.G.lv.earth)])
 		a.append(["shot", "lv_03_launched"])
+	if plan == "find":
+		a.append(["call", func():
+			main.open_find()
+			main._find_edit.text = "ma"
+			main._find_i = 0
+			main._find_refresh()])
+		a.append(["wait", 5])
+		a.append(["shot", "10_find_ma"])
+		a.append(["call", func():
+			main._find_edit.text = "or"
+			main._find_refresh()
+			print("FIND or: ", main._find_hits.map(func(h): return h.kind + ":" + h.name).slice(0, 8))])
+		a.append(["wait", 5])
+		a.append(["shot", "11_find_or"])
+		a.append(["call", func(): main._find_pick(0)])
+		a.append(["wait", 20])
+		a.append(["shot", "12_picked"])
+		return a
 	if plan == "bases":
 		a.append(["call", func():
 			for i in 260:
