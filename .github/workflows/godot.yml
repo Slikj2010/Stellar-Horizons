@@ -1,0 +1,50 @@
+name: Release the Godot game
+# Actions tab -> "Release the Godot game" -> Run workflow -> type a version (e.g. 1.1.0).
+# Builds Windows and Linux from the godot/ folder and publishes them as the latest GitHub Release,
+# so the README's download links always fetch the newest build. Release text: godot/RELEASE_NOTES.md
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number for this release, e.g. 1.1.0'
+        required: true
+        default: '1.1.0'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot 4.7 and its export templates
+        run: |
+          wget -q https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_linux.x86_64.zip
+          unzip -q Godot_v4.7-stable_linux.x86_64.zip
+          sudo mv Godot_v4.7-stable_linux.x86_64 /usr/local/bin/godot
+          wget -q https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_export_templates.tpz
+          T=~/.local/share/godot/export_templates/4.7.stable
+          mkdir -p $T
+          unzip -q -j Godot_v4.7-stable_export_templates.tpz templates/windows_release_x86_64.exe templates/linux_release.x86_64 templates/version.txt -d $T
+          rm Godot_v4.7-stable_export_templates.tpz
+      - name: Export Windows and Linux
+        working-directory: godot
+        run: |
+          mkdir -p ../dist/windows ../dist/linux
+          godot --headless --path . --import || true
+          godot --headless --path . --export-release "Windows"
+          godot --headless --path . --export-release "Linux"
+          test -f ../dist/windows/StellarHorizons.exe
+          test -f ../dist/linux/StellarHorizons.x86_64
+          cd ../dist/windows && zip -9 ../StellarHorizons-Windows.zip StellarHorizons.exe
+          cd ../linux && tar czf ../StellarHorizons-Linux.tar.gz StellarHorizons.x86_64
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: godot-${{ inputs.version }}
+          name: Stellar Horizons ${{ inputs.version }} (Godot)
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          body_path: godot/RELEASE_NOTES.md
+          files: |
+            dist/StellarHorizons-Windows.zip
+            dist/StellarHorizons-Linux.tar.gz
