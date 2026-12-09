@@ -4,6 +4,12 @@ The full game as a stand-alone app (Godot version). Download, unzip, play.
 
 **Linux:** download `StellarHorizons-Linux.tar.gz`, extract it, run `./StellarHorizons.x86_64`.
 
+### New in 1.2.0: saved online games
+- Anyone in an online game can save it (pause menu → Save game)
+- **Multiplayer → Host a saved game**: every faction still in the campaign is a seat. Players pick one each; bots play the rest, whoever played them before
+- Players can join a game that is already running and take over a faction a bot is playing
+- Online saves can also be loaded and played on your own
+
 ### What's in this version
 - 2.5D space view with 3D ship models, flags and faction colours
 - Online multiplayer: host or join with a room code; bots fill the factions you choose
@@ -15,4 +21,4 @@ The full game as a stand-alone app (Godot version). Download, unzip, play.
 - Rebindable keys (WASD camera, Enter for Next), fullscreen / borderless window modes
 - Colour-coded resources, research and combat values; animated game cursor
 
-Everyone in a multiplayer game needs this same version.
+Everyone in a multiplayer game needs this same version (1.2.0 cannot play online with 1.1.0).
