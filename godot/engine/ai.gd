@@ -718,6 +718,29 @@ func advanceWorld(H) -> bool:
 # in movement and research); a "token" says which person is acting. Bots between two people act as the first one
 # finishes; when the last person finishes, the whole world moves on to the next step.
 func humansOf(world) -> Array: return world.meta.get("humans", [])
+## the factions still in the campaign (the seats a saved game offers)
+func activeFacs(meta: Dictionary, facs: Dictionary) -> Array: return meta.order.filter(func(f): return facs.has(f) and not t(facs[f].over))
+## who plays what: `humans` are people (online), everyone else a bot. me = the faction this copy of the game shows.
+## Bots and people who already took their turn this step stay done, so nobody acts twice when seats change mid-step.
+## net = false makes it a normal single-player world again (for loading an online save on your own)
+func setSeats(meta: Dictionary, facs: Dictionary, humans: Array, me: String, net := true) -> void:
+	meta.human = me
+	var H = facs[me]
+	var key := stepKey(H)
+	var done = gi(meta, "done", null)
+	var hd = gi(meta, "hdone", null)
+	var both := {}
+	if done is Dictionary and done.get("key") == key: both.merge(done.f)
+	if hd is Dictionary and hd.get("key") == key: both.merge(hd.f)
+	meta.done = {"key": key, "f": both.duplicate()}
+	meta.hdone = {"key": key, "f": both.duplicate()}
+	var hum: Array = humans.filter(func(f): return facs.has(f))
+	if not hum.has(me) and net: hum.append(me)
+	for f in facs:
+		facs[f].bot = not (f == me or (net and hum.has(f)))
+	if net: meta.humans = hum
+	else: meta.erase("humans")
+	meta.bots = meta.order.filter(func(f): return facs[f].bot)
 func netGame(world) -> bool: return world != null and world.meta.has("humans")
 ## bots in initiative positions lo .. hi-1 take their turn for this step (once each)
 func runBotsRange(H, lo: int, hi: int) -> void:
@@ -794,7 +817,10 @@ func startRound(H) -> String:
 			if hum.has(o[i]) and not t(hd.get(o[i])):
 				fi = i
 				break
-		if fi < 0: fi = _first_human(o, hum)
+		if fi < 0:
+			runBotsRange(H, 0, o.size())
+			advanceAll(H)
+			continue
 		runBotsRange(H, 0, fi)
 		return String(o[fi])
 	return String(hum[0])

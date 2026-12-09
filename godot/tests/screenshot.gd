@@ -31,6 +31,31 @@ func _plan(plan: String, f: String, bots: bool) -> Array:
 		a.append(["wait", 3])
 		a.append(["shot", "97_hover"])
 		return a
+	if plan == "mpsave":
+		a.append(["call", func(): main.show_menu("multi")])
+		a.append(["wait", 5])
+		a.append(["shot", "93_multi"])
+		a.append(["call", func(): main.show_menu("mp_hostsave")])
+		a.append(["wait", 5])
+		a.append(["shot", "94_hostsave"])
+		a.append(["call", func():
+			print("HOSTSAVE ", Net.host_saved("Jamal", 3))
+			Net.choose("eu")
+			Net.players[2] = {"name": "Friend", "f": "na", "variant": ""}
+			Net.public_ip = "203.0.113.9"
+			main.show_menu("mp_host")])
+		a.append(["wait", 8])
+		a.append(["shot", "95_savedlobby"])
+		a.append(["call", func():
+			Net.leave("", true)
+			Net.in_lobby = true
+			Net.players = {1: {"name": "Jamal", "f": "eu", "variant": ""}, 2: {"name": "Friend", "f": "na", "variant": ""}}
+			Net.settings = {"ingame": {"free": ["ru", "jp"], "label": "2035, Build & service"}}
+			main.show_menu("mp_lobby")])
+		a.append(["wait", 5])
+		a.append(["shot", "96_dropin"])
+		a.append(["call", func(): Net.in_lobby = false])
+		return a
 	if plan == "mp":
 		a.append(["call", func(): main.show_menu("multi")])
 		a.append(["wait", 5])

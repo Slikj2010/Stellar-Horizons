@@ -982,6 +982,8 @@ func _players_card(box: Node, G) -> void:
 		if human and f == Net.holder: txt = "▶ " + txt + " · playing now"
 		elif human and SHRules.t(hd.get(f)): txt = "✓ " + txt
 		var l := UIK.para(c, txt, Color(D.FAC[f].c).lightened(0.25) if human else UIK.DIM, 13)
+	if Net.is_host and Net.free_seats().size() and Net.room_code() != "":
+		UIK.ctext(c, "Room code %s: friends can join and take over a bot's faction." % Net.room_code(), UIK.DIM, 12)
 	if not Net.my_turn():
 		UIK.ctext(c, "It is not your turn: you can look around (map, Faction, Tech tabs) but not act until it comes to you.", UIK.DIM, 12)
 	else:
@@ -2452,20 +2454,27 @@ func show_menu(mode: String) -> void:
 			b.custom_minimum_size = Vector2(320, 40)
 		return
 	if mode == "start" or mode == "pause": _menu_from = mode
-	_mp_mode = mode if mode in ["multi", "mp_host", "mp_join", "mp_lobby"] else ""
+	_mp_mode = mode if mode in ["multi", "mp_host", "mp_join", "mp_lobby", "mp_hostsave"] else ""
 	match mode:
 		"load", "save": return _slots_menu(mode)
 		"settings": return _settings_menu()
 		"keys": return _keys_menu()
-		"multi", "mp_host", "mp_join", "mp_lobby": return _multi_menu(mode)
+		"multi", "mp_host", "mp_join", "mp_lobby", "mp_hostsave": return _multi_menu(mode)
 	UIK.title(menu_box, "Stellar Horizons", 34)
 	if mode == "start": UIK.button(menu_box, "Fleet hangar (3D models)", func(): hangar.open(_setup.f))
 	if mode == "pause":
 		UIK.ctext(menu_box, "Campaign paused: %s, %d." % [D.FAC[Game.G.f].n, int(Game.G.y)], UIK.DIM)
 		var col := UIK.vbox(menu_box, 8)
 		if Net.active:
-			UIK.ctext(menu_box, "Online game. The game keeps going for the others while this menu is open.", UIK.DIM, 13)
-			for it in [["Resume", func(): _close_menu()], ["Settings", func(): show_menu("settings")], ["Fleet hangar (3D models)", func(): hangar.open(Game.G.f)], ["Leave the game", func():
+			UIK.ctext(menu_box, "Online game. The game keeps going for the others while this menu is open. Anyone can save it; a save can be hosted again later from Multiplayer → Host a saved game.", UIK.DIM, 13, 420)
+			if Net.is_host and Net.room_code() != "":
+				var rh := UIK.hbox(menu_box, 8)
+				UIK.ctext(rh, "Room code %s: more players can join and take over a bot's faction (%d free)." % [Net.room_code(), Net.free_seats().size()], UIK.DIM, 13, 330)
+				var rcode := Net.room_code()
+				UIK.button(rh, "Copy", func():
+					DisplayServer.clipboard_set(rcode)
+					show_toast("Room code copied."))
+			for it in [["Resume", func(): _close_menu()], ["Save game", func(): show_menu("save")], ["Settings", func(): show_menu("settings")], ["Fleet hangar (3D models)", func(): hangar.open(Game.G.f)], ["Leave the game", func():
 					Net.leave("You left the game.")]]:
 				var b := UIK.button(col, it[0], it[1])
 				b.custom_minimum_size = Vector2(260, 40)
@@ -2583,6 +2592,26 @@ func _mp_faction_picker(box: Node) -> void:
 			if mine == k and myvar == vv: b.add_theme_stylebox_override("normal", b.get_theme_stylebox("hover"))
 	if mine != "": UIK.ctext(box, D.FAC[mine].ab, UIK.DIM, 13)
 
+## the seats of a saved game or a game in progress: each faction in it, taken ones greyed out
+func _mp_seat_picker(box: Node, seats: Array, vars: Dictionary, was: Array) -> void:
+	var me_id := multiplayer.get_unique_id()
+	var mine: String = Net.players.get(me_id, {}).get("f", "")
+	var taken := {}
+	for id in Net.players:
+		if id != me_id and Net.players[id].f != "": taken[Net.players[id].f] = Net.players[id].name
+	var fl := UIK.flow(box)
+	for k in seats:
+		var lbl: String = D.FAC[k].n
+		if String(vars.get(k, "")) != "": lbl += " · " + String(vars[k])
+		if taken.has(k): lbl += " (" + String(taken[k]) + ")"
+		elif was.has(k): lbl += " (was a player)"
+		else: lbl += " (was a bot)"
+		var kk: String = k
+		var b := UIK.button(fl, lbl, func(): Net.choose(kk), taken.has(k))
+		b.add_theme_color_override("font_color", Color(D.FAC[k].c).lightened(0.25))
+		if mine == k: b.add_theme_stylebox_override("normal", b.get_theme_stylebox("hover"))
+	if mine != "": UIK.ctext(box, "You play %s." % D.FAC[mine].n, Color(D.FAC[mine].c).lightened(.25), 13)
+
 func _mp_player_list(box: Node) -> void:
 	UIK.head(box, "Players in the room")
 	for id in Net.players:
@@ -2610,7 +2639,26 @@ func _multi_menu(mode: String) -> void:
 		h.custom_minimum_size = Vector2(200, 44)
 		var j := UIK.button(row, "Join a game", func(): show_menu("mp_join"))
 		j.custom_minimum_size = Vector2(200, 44)
+		var hs := UIK.button(row, "Host a saved game", func(): show_menu("mp_hostsave"))
+		hs.custom_minimum_size = Vector2(200, 44)
 		UIK.button(row, "Back", back)
+		UIK.ctext(menu_box, "Save an online game from its pause menu (any player can). Hosting it again offers every faction still in the campaign as a seat: players pick one each, and bots play the rest, whether they were players or bots before.", UIK.DIM, 12, 520)
+		return
+	if mode == "mp_hostsave":
+		UIK.ctext(menu_box, "Pick a saved campaign to host. Every faction still in it is a seat for a player; the ones nobody takes are played by bots. Players can also join later, while the game runs, and take over a bot's faction.", UIK.DIM, 14, 520)
+		for i in Game.SLOTS.size():
+			var c := UIK.card(menu_box)
+			var h := UIK.hbox(c, 10)
+			var v := UIK.vbox(h, 2)
+			v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			UIK.rich(v, "[b]%s[/b]" % Game.slot_name(i), 15)
+			UIK.ctext(v, Game.slot_info(i), UIK.DIM, 12, 0)
+			var si: int = i
+			UIK.button(h, "Host", func():
+				var e: String = Net.host_saved(_mp_player_name(), si)
+				if e != "": show_toast(e)
+				else: show_menu("mp_host"), not Game.has_slot(i))
+		UIK.button(menu_box, "Back", func(): show_menu("multi"))
 		return
 	if mode == "mp_join":
 		UIK.ctext(menu_box, "Type the room code the host gave you (like ABCDE-FGHJK), or their address (like 192.168.1.20 for the same network).", UIK.DIM, 14, 520)
@@ -2639,6 +2687,23 @@ func _multi_menu(mode: String) -> void:
 			UIK.ctext(menu_box, "Connecting to the host…", UIK.DIM)
 			UIK.button(menu_box, "Cancel", back)
 			return
+		if Net.settings.has("ingame"):
+			var ig: Dictionary = Net.settings.ingame
+			UIK.ctext(menu_box, "This game is already running (%s). Pick a faction a bot is playing: you take it over straight away and play from where it is." % ig.label, UIK.DIM, 14, 520)
+			_mp_player_list(menu_box)
+			UIK.head(menu_box, "Take a seat")
+			if (ig.free as Array).is_empty(): UIK.ctext(menu_box, "No free factions right now.", UIK.DIM, 13)
+			_mp_seat_picker(menu_box, ig.free, {}, [])
+			UIK.button(menu_box, "Leave", back)
+			return
+		if Net.settings.has("saved"):
+			var sv: Dictionary = Net.settings.saved
+			UIK.ctext(menu_box, "The host is continuing a saved campaign (%s). Pick a faction; the ones nobody takes are played by bots." % sv.label, UIK.DIM, 14, 520)
+			_mp_player_list(menu_box)
+			UIK.head(menu_box, "Your faction")
+			_mp_seat_picker(menu_box, sv.seats, sv.vars, sv.was)
+			UIK.button(menu_box, "Leave", back)
+			return
 		UIK.ctext(menu_box, "You are in the room. Pick a faction; the host starts the game when everyone is ready.", UIK.DIM, 14, 520)
 		_mp_player_list(menu_box)
 		UIK.head(menu_box, "Your faction")
@@ -2664,6 +2729,21 @@ func _multi_menu(mode: String) -> void:
 	if Net.local_ip != "": UIK.ctext(menu_box, "Same network: players can type %s instead." % Net.local_ip, UIK.DIM, 13, 520)
 	UIK.ctext(menu_box, Net.upnp_msg, UIK.DIM, 12, 520)
 	_mp_player_list(menu_box)
+	if Net.settings.has("saved"):
+		var sv: Dictionary = Net.settings.saved
+		UIK.head(menu_box, "Saved campaign: " + String(sv.label))
+		UIK.ctext(menu_box, "%d factions are still in it, so up to %d players can take part. Factions nobody picks are played by bots; more players can join while it runs and take one over." % [(sv.seats as Array).size(), (sv.seats as Array).size()], UIK.DIM, 13, 520)
+		UIK.head(menu_box, "Your faction")
+		_mp_seat_picker(menu_box, sv.seats, sv.vars, sv.was)
+		var go2 := UIK.flow(menu_box)
+		var why2: String = Net.can_start()
+		var st2 := UIK.button(go2, "Start the game", func():
+			var e := Net.start_game()
+			if e != "": show_toast(e), why2 != "")
+		st2.custom_minimum_size = Vector2(220, 44)
+		UIK.button(go2, "Close the room", back)
+		if why2 != "": UIK.ctext(menu_box, why2, UIK.DIM, 13, 520)
+		return
 	UIK.head(menu_box, "Your faction")
 	_mp_faction_picker(menu_box)
 	var taken: Array = Net.players.values().map(func(p): return p.f)

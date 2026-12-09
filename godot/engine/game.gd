@@ -315,7 +315,8 @@ func any_slot() -> bool:
 
 func save_slot(i: int) -> bool:
 	if not save_game(SLOTS[i]): return false
-	var info := {"f": G.f, "bots": (G.world.meta.order.size() - 1) if multi() else 0, "y": G.y, "phase": G.phase, "over": SHRules.t(G.over), "end": G.get("endYear"),
+	var info := {"f": G.f, "bots": (G.world.meta.order.size() - 1) if multi() else 0,
+		"seats": AI.activeFacs(G.world.meta, G.world.facs) if multi() else [G.f], "players": G.world.meta.get("humans", []).size() if multi() else 1, "y": G.y, "phase": G.phase, "over": SHRules.t(G.over), "end": G.get("endYear"),
 		"at": Time.get_datetime_string_from_system(false, true)}
 	var fh := FileAccess.open(SLOTS[i] + ".info", FileAccess.WRITE)
 	if fh: fh.store_string(var_to_str(info))
@@ -369,7 +370,8 @@ func slot_info(i: int) -> String:
 	if not (o is Dictionary): return "Saved campaign"
 	var D: Dictionary = data.D
 	var txt: String = D.FAC[o.f].n if D.FAC.has(o.f) else str(o.f)
-	if int(o.bots): txt += " + %d bot%s" % [o.bots, "s" if int(o.bots) > 1 else ""]
+	if int(o.get("players", 1)) > 1: txt = "Online game, %d players · you were %s · %d factions" % [int(o.players), txt, int(o.bots) + 1]
+	elif int(o.bots): txt += " + %d bot%s" % [o.bots, "s" if int(o.bots) > 1 else ""]
 	txt += " · " + (("finished %s" % str(o.end)) if o.over else "%d · %s" % [int(o.y), E.PHASE_NAME.get(o.phase, o.phase)])
 	return txt + " · " + str(o.at)
 
@@ -382,6 +384,7 @@ func load_game(path := SAVE_PATH) -> bool:
 	pad = null
 	if blob.get("v") == 3:
 		for f in blob.facs: blob.facs[f].world = null
+		if blob.meta.has("humans"): AI.setSeats(blob.meta, blob.facs, [], String(blob.meta.human), false)
 		G = E.attachWorld(blob.facs, blob.meta)
 	elif blob.get("v") == 2:
 		G = blob.G
@@ -406,6 +409,30 @@ func new_net_campaign(f: String, opts: Dictionary, bots: Array) -> void:
 	o.bots = bots
 	G = E.newWorld(o)
 	campaign_started.emit()
+	changed.emit()
+
+## a save slot's contents (null if empty or unreadable)
+func read_slot(i: int):
+	var fh := FileAccess.open(SLOTS[i], FileAccess.READ)
+	if fh == null: return null
+	var blob = str_to_var(fh.get_as_text())
+	return blob if blob is Dictionary else null
+
+## start an online game from a saved campaign: `humans` take their seats, the rest of the active factions are bots
+func net_from_save(blob: Dictionary, humans: Array, me: String) -> void:
+	sel = null
+	pad = null
+	for f in blob.facs: blob.facs[f].world = null
+	AI.setSeats(blob.meta, blob.facs, humans, me, true)
+	G = E.attachWorld(blob.facs, blob.meta)
+	apply_settings(G)
+	campaign_started.emit()
+	changed.emit()
+
+## seats changed during an online game: apply to my copy of the world without touching anything else
+func net_seats(humans: Array) -> void:
+	if G == null or G.world == null: return
+	AI.setSeats(G.world.meta, G.world.facs, humans, G.f, true)
 	changed.emit()
 
 ## the whole world as one blob (shared tables stored once)

@@ -11,7 +11,7 @@ signal left(reason: String)  ## the connection ended; back to the title
 signal game_started
 
 const PORT := 24567
-const VERSION := 1
+const VERSION := 2
 const MAX_PLAYERS := 7
 
 var in_lobby := false
@@ -22,7 +22,8 @@ var holder := ""  ## the faction whose player is acting now
 var seq := 0
 var my_name := "Player"
 var players := {}  ## peer id -> {name, f, variant}  (the host is id 1)
-var settings := {"scenario": "std", "bots": []}  ## host's choices: scenario, bot factions [{f, variant}]
+var settings := {"scenario": "std", "bots": []}  ## host's choices: scenario, bot factions [{f, variant}]; "saved": {seats, label} for a saved game; "ingame": {free, label} while a game runs
+var _saved_blob = null  ## the host's saved campaign, when hosting one
 var public_ip := ""
 var local_ip := ""
 var upnp_msg := ""
@@ -101,6 +102,7 @@ func host_game(pname: String) -> bool:
 	my_name = pname
 	players = {1: {"name": pname, "f": "", "variant": ""}}
 	settings = {"scenario": "std", "bots": []}
+	_saved_blob = null
 	public_ip = ""
 	local_ip = ""
 	upnp_msg = "Opening the port on your router…"
@@ -143,6 +145,31 @@ func _upnp_done(msg: String) -> void:
 		_upnp_thread.wait_to_finish()
 		_upnp_thread = null
 	lobby_changed.emit()
+
+## host a saved campaign: every faction still in it is a seat; seats nobody takes are played by bots
+func host_saved(pname: String, slot: int) -> String:
+	var blob = Game.read_slot(slot)
+	if blob == null: return "Could not read that save."
+	if blob.get("v") != 3: return "That save is a campaign with only your faction in it, so there are no seats for other players. Start a new online game instead."
+	var seats: Array = Game.AI.activeFacs(blob.meta, blob.facs)
+	if seats.size() < 1: return "That campaign is over."
+	if not host_game(pname): return "Could not open the room."
+	_saved_blob = blob
+	var any = blob.facs[seats[0]]
+	var vars := {}
+	for f in seats:
+		var v = blob.facs[f].get("variant")
+		vars[f] = String(Game.D().FAC[f].variants[v].n) if v != null and Game.D().FAC[f].has("variants") and Game.D().FAC[f].variants.has(v) else ""
+	settings.saved = {"seats": seats, "vars": vars, "was": blob.meta.get("humans", [blob.meta.human]),
+		"label": "%s · %d, %s" % [Game.slot_name(slot), int(any.y), Game.E.PHASE_NAME.get(any.phase, any.phase)]}
+	_push_lobby()
+	return ""
+
+## the factions a newcomer can take while a game runs: active ones played by bots
+func free_seats() -> Array:
+	if Game.G == null or Game.G.world == null: return []
+	var hum: Array = Game.G.world.meta.get("humans", [])
+	return Game.AI.activeFacs(Game.G.world.meta, Game.G.world.facs).filter(func(f): return not hum.has(f))
 
 func join_game(code: String, pname: String) -> void:
 	leave("", true)
@@ -204,17 +231,31 @@ func _on_peer_left(id: int) -> void:
 func c_hello(pname: String, ver: int) -> void:
 	if not is_host: return
 	var id := multiplayer.get_remote_sender_id()
-	if active:
-		rpc_id(id, "s_reject", "That game has already started.")
-		return
 	if ver != VERSION:
 		rpc_id(id, "s_reject", "Different game versions: everyone needs the same download.")
 		return
-	if players.size() >= MAX_PLAYERS:
-		rpc_id(id, "s_reject", "The room is full.")
+	var cap: int = (settings.saved.seats as Array).size() if settings.has("saved") else MAX_PLAYERS
+	if active:
+		if free_seats().is_empty():
+			rpc_id(id, "s_reject", "Every faction in that game already has a player.")
+			return
+	elif players.size() >= cap:
+		rpc_id(id, "s_reject", "The room is full: this game has %d factions." % cap)
 		return
 	players[id] = {"name": pname.substr(0, 20), "f": "", "variant": ""}
+	if active:
+		# joining a game in progress: offer the factions bots are playing
+		var G = Game.G
+		rpc_id(id, "s_lobby", {"players": _seated(), "settings": {"ingame": {"free": free_seats(), "label": "%d, %s" % [int(G.y), Game.E.PHASE_NAME.get(G.phase, G.phase)]}}})
+		Game.toast.emit("%s joined and is choosing a faction." % players[id].name)
+		return
 	_push_lobby()
+
+func _seated() -> Dictionary:
+	var o := {}
+	for id in players:
+		if players[id].f != "": o[id] = players[id]
+	return o
 
 @rpc("authority", "reliable")
 func s_reject(reason: String) -> void:
@@ -222,15 +263,57 @@ func s_reject(reason: String) -> void:
 
 @rpc("any_peer", "reliable")
 func c_pick(f: String, variant: String) -> void:
-	if not is_host or active: return
+	if not is_host: return
 	var id := multiplayer.get_remote_sender_id()
 	if not players.has(id): return
+	if active:
+		take_seat(id, f)
+		return
 	pick_for(id, f, variant)
+
+## (host) a player who joined a running game takes over a bot's faction
+func take_seat(id: int, f: String) -> void:
+	if players[id].f != "" or not free_seats().has(f):
+		var G = Game.G
+		rpc_id(id, "s_lobby", {"players": _seated(), "settings": {"ingame": {"free": free_seats(), "label": "%d, %s" % [int(G.y), Game.E.PHASE_NAME.get(G.phase, G.phase)]}}})
+		return
+	players[id].f = f
+	var hum: Array = Game.G.world.meta.humans.duplicate()
+	hum.append(f)
+	_set_seats(hum)
+	Game.E.glog(Game.G, "%s joined the game and now plays %s." % [players[id].name, name_of(f)], "h")
+	_last = Game.pack_world(holder, seq)
+	rpc_id(id, "s_start", _last, f)
+	_push_players()
+	Game.toast.emit("%s now plays %s." % [players[id].name, name_of(f)])
+
+## (host) the list of people in the game changed: everyone updates their copy of the world
+func _set_seats(hum: Array) -> void:
+	Game.net_seats(hum)
+	for o in players:
+		if o != 1 and players[o].f != "": rpc_id(o, "s_seats", hum)
+
+@rpc("authority", "reliable")
+func s_seats(hum: Array) -> void:
+	if active: Game.net_seats(hum)
+
+## (host) tell everyone who is playing which faction (the Players box)
+func _push_players() -> void:
+	var st := _seated()
+	for o in players:
+		if o != 1 and players[o].f != "": rpc_id(o, "s_players", st)
+	lobby_changed.emit()
+
+@rpc("authority", "reliable")
+func s_players(st: Dictionary) -> void:
+	players = st
+	Game.net_changed()
 
 ## choose (or clear, f = "") the faction of a player. Host and clients both end up here, on the host
 func pick_for(id: int, f: String, variant: String) -> void:
 	if f != "":
 		if not Game.D().FAC.has(f): return
+		if settings.has("saved") and not (settings.saved.seats as Array).has(f): return
 		for o in players:
 			if o != id and players[o].f == f: return  # taken
 		settings.bots = (settings.bots as Array).filter(func(b): return b.f != f)
@@ -273,12 +356,23 @@ func start_game() -> String:
 	var why := can_start()
 	if why != "": return why
 	var mef: String = players[1].f
+	if _saved_blob != null:
+		var hum := []
+		for id in players: hum.append(players[id].f)
+		Game.net_from_save(_saved_blob, hum, mef)
+		_saved_blob = null
+		settings.erase("saved")
+		Game.E.glog(Game.G, "The saved campaign continues online. Players: %s. Bots play the other factions." % ", ".join(players.values().map(func(p): return "%s (%s)" % [p.name, name_of(p.f)])), "h")
+		return _begin(mef)
 	var others := []
 	for id in players:
 		if id == 1: continue
 		others.append({"f": players[id].f, "variant": players[id].variant if players[id].variant != "" else null})
 	var opts := {"scenario": settings.scenario, "variant": players[1].variant if players[1].variant != "" else null, "net": true, "humans": others}
 	Game.new_net_campaign(mef, opts, settings.bots)
+	return _begin(mef)
+
+func _begin(mef: String) -> String:
 	me = mef
 	active = true
 	in_lobby = false
@@ -328,7 +422,7 @@ func _send() -> void:
 	_last = Game.pack_world(holder, seq)
 	if is_host:
 		for id in players:
-			if id != 1: rpc_id(id, "s_state", _last)
+			if id != 1 and players[id].f != "": rpc_id(id, "s_state", _last)
 	else:
 		rpc_id(1, "c_state", _last)
 
@@ -337,16 +431,25 @@ func c_state(bytes: PackedByteArray) -> void:
 	if not is_host or not active: return
 	var id := multiplayer.get_remote_sender_id()
 	if not players.has(id) or players[id].f != holder: return  # only the player whose turn it is may change the world
-	_last = bytes
 	var blob = Game.unpack_world(bytes)
 	holder = String(blob.holder)
 	seq = int(blob.seq)
-	for o in players:
-		if o != 1 and o != id: rpc_id(o, "s_state", bytes)
+	# the host decides who plays what: a seat that changed while this was on its way is put right before passing it on
+	var hum: Array = Game.G.world.meta.get("humans", [])
+	var theirs: Array = blob.meta.get("humans", [])
+	var same := hum.size() == theirs.size() and hum.all(func(f): return theirs.has(f))
 	Game.net_apply(blob, me, false)
+	if not same:
+		Game.net_seats(hum)
+		bytes = Game.pack_world(holder, seq)
+		rpc_id(id, "s_seats", hum)
+	_last = bytes
+	for o in players:
+		if o != 1 and o != id and players[o].f != "": rpc_id(o, "s_state", bytes)
 
 @rpc("authority", "reliable")
 func s_state(bytes: PackedByteArray) -> void:
+	if not active: return
 	_last = bytes
 	var blob = Game.unpack_world(bytes)
 	holder = String(blob.holder)
@@ -364,18 +467,23 @@ func _replace_with_bot(f: String, pname: String) -> void:
 	if not _last.is_empty(): Game.net_apply(Game.unpack_world(_last), me, false)
 	var G = Game.G
 	var world = G.world
-	world.meta.humans.erase(f)
+	var hum: Array = world.meta.humans.duplicate()
+	hum.erase(f)
 	var g = world.facs[f]
-	g.bot = true
 	g.ask.clear()
 	Game.E.glog(G, "%s (%s) left the game; the faction is now run by a bot." % [pname, name_of(f)], "h")
 	if holder == f:
+		# it was their turn: a bot finishes it and the turn moves on
+		Game.net_seats(hum)
 		Game.AI.answerAsks(g)
 		if not Game.AI.techStep(g): Game.AI.botPhase(g)
+		Game.AI.answerAsks(g)
 		holder = Game.AI.advanceNet(g)
-	elif world.meta.humans.is_empty():
-		holder = ""
-	_send()
+		_send()
+		for o in players:
+			if o != 1 and players[o].f != "": rpc_id(o, "s_seats", hum)
+	else: _set_seats(hum)
+	_push_players()
 	Game.net_changed()
 	status.emit("%s left; their faction is now a bot." % pname)
 	Game.toast.emit("%s left the game; %s is now a bot." % [pname, name_of(f)])
