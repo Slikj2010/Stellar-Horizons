@@ -1,5 +1,14 @@
 # Stellar Horizons (Campaign)
 
+## ⬇️ Download and play
+
+**[Download for Windows](https://github.com/Slikj2010/Stellar-Horizons/releases/latest/download/StellarHorizons-Windows.zip)** · [Download for Linux](https://github.com/Slikj2010/Stellar-Horizons/releases/latest/download/StellarHorizons-Linux.tar.gz) · [All releases](https://github.com/Slikj2010/Stellar-Horizons/releases)
+
+- **Windows:** unzip, then double-click `StellarHorizons.exe`. Nothing to install. Windows may say "Windows protected your PC" because the game isn't code-signed: click **More info**, then **Run anyway**.
+- **Linux:** extract, then run `./StellarHorizons.x86_64` (mark it executable if needed: `chmod +x StellarHorizons.x86_64`).
+- **Multiplayer:** everyone needs the same version. One player hosts from the main menu and shares the room code.
+
+
 An adaptation of Compass Games' *Stellar Horizons* campaign (2030–2169), built on the Vassal module's board and counter art. Designed with AI.
 
 ## Play
